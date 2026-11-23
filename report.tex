@@ -1,0 +1,468 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+
+\usetikzlibrary{arrows.meta,positioning,shapes.multipart,calc}
+
+\definecolor{codeblue}{RGB}{30,70,130}
+\definecolor{codegray}{RGB}{90,90,90}
+\definecolor{codegreen}{RGB}{20,110,60}
+\definecolor{codebg}{RGB}{247,248,250}
+
+\lstdefinelanguage{SQLPlus}{
+  morekeywords={CREATE,TYPE,OBJECT,UNDER,NOT,FINAL,INSTANTIABLE,ALTER,
+  TABLE,OF,PRIMARY,KEY,CONSTRAINT,CHECK,INSERT,INTO,SELECT,FROM,WHERE,
+  UPDATE,DELETE,TRIGGER,BEFORE,AFTER,FOR,EACH,ROW,COMPOUND,FUNCTION,
+  PROCEDURE,RETURN,BEGIN,END,DECLARE,IF,THEN,ELSE,ELSIF,LOOP,EXCEPTION,
+  WHEN,OTHERS,COMMIT,ROLLBACK,REF,DEREF,VALUE,TREAT,IS,ONLY,AS,OR,
+  AND,ON,JOIN,GROUP,BY,ORDER,SET,DEFAULT,NUMBER,VARCHAR2,DATE,CHAR,
+  VARRAY,NESTED,STORE,VIEW,CAST,MULTISET,CASE,COUNT,ALTER},
+  sensitive=false,
+  morecomment=[l]{--},
+  morestring=[b]'
+}
+
+\lstset{
+  language=SQLPlus,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codeblue}\bfseries,
+  commentstyle=\color{codegreen},
+  stringstyle=\color{codegray},
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{black!20},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  numbers=left,
+  numberstyle=\tiny\color{black!45},
+  showstringspaces=false
+}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=codeblue,
+  urlcolor=codeblue,
+  citecolor=codeblue,
+  pdftitle={University Media Library -- Oracle Object-Relational Database}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{University Media Library}
+\rhead{Oracle object-relational database}
+\cfoot{\thepage}
+
+\title{\textbf{University Media Library}\\
+\large Oracle Object-Relational Database Project}
+\author{Student name\\Course / Group}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+This report presents the design and implementation of a university media
+library using Oracle's object-relational features. The system manages
+documents, authors, physical copies, members, loans, notifications, and
+monthly statistics. The implementation uses abstract object types,
+inheritance, object tables, \texttt{REF} values, VARRAYs, nested tables,
+member methods, PL/SQL procedures, triggers, recursive references, and an
+object view. The complete executable script is provided separately in
+\texttt{mediatheque.sql}. This report explains the modelling decisions,
+the implementation of the assignment questions, the principal business
+rules, and the tests required before the final demonstration.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Introduction and objectives}
+
+The objective of this project is to build a media-library database for a
+university. The library stores several types of documents: books, journals,
+and theses. Each logical document may have several physical copies. Members
+of the library may be students, teachers, or external users. They can borrow
+copies subject to membership status, subscription dates, availability, and
+category-specific quotas.
+
+The assignment is not a conventional relational modelling exercise. It
+requires the use of Oracle object-relational mechanisms throughout the
+solution. Therefore, the implementation does not represent every entity
+only with scalar foreign keys. Instead, it uses object types and object
+references where the semantics of identity and navigation are important.
+Collections are used for keywords, telephone numbers, and document authors.
+
+The deliverable is organised as one re-runnable SQL*Plus script. It first
+recreates the schema, then inserts demonstration data, performs the required
+manipulations and queries, declares PL/SQL routines and triggers, and
+finishes with advanced collection and object-view features. The script is
+intended for Oracle XE 18c, 21c, 23ai, or a compatible Oracle installation.
+
+\section{Requirements and global architecture}
+
+\subsection{Functional requirements}
+
+The database must support the following operations:
+\begin{itemize}[nosep]
+  \item catalogue authors, documents, and their physical copies;
+  \item distinguish books, journals, and theses through inheritance;
+  \item distinguish students, teachers, and external members through
+        inheritance;
+  \item associate several authors with one document and preserve the author's
+        role (\texttt{P}, \texttt{C}, \texttt{D}, or \texttt{T});
+  \item register loans and returns while preventing simultaneous use of a
+        copy;
+  \item calculate late and damage penalties;
+  \item enforce quotas and reject suspended or expired members;
+  \item generate return and subscription notifications;
+  \item maintain monthly statistics by member category and document domain.
+\end{itemize}
+
+\subsection{Object-relational architecture}
+
+The implementation uses a single object table for each inheritance hierarchy.
+The table \texttt{document\_table OF document\_type} stores subtype instances
+of \texttt{livre\_type}, \texttt{revue\_type}, and \texttt{these\_type}.
+Likewise, \texttt{adherent\_table OF adherent\_type} stores instances of the
+three member subtypes. This is a single-table-per-hierarchy strategy with
+substitutability: a query over the supertype table can contain different
+concrete object types.
+
+The two root types are declared \texttt{NOT FINAL NOT INSTANTIABLE}. This is
+important because a generic document or generic member is not a valid domain
+object in this application. The constructors used in the seed data are
+always subtype constructors. Queries use \texttt{VALUE}, \texttt{TREAT}, and
+\texttt{IS OF} when subtype-specific attributes are required.
+
+\begin{table}[H]
+\centering
+\caption{Main object types and their responsibilities}
+\begin{tabular}{p{0.27\textwidth}p{0.63\textwidth}}
+\toprule
+\textbf{Type} & \textbf{Responsibility}\\
+\midrule
+\texttt{document\_type} & Common catalogue information, keywords, and authors.\\
+\texttt{livre\_type} & ISBN, collection, and edition number.\\
+\texttt{revue\_type} & ISSN, periodicity, volume, and issue number.\\
+\texttt{these\_type} & Diploma, institution, speciality, and defence date.\\
+\texttt{adherent\_type} & Common member information, address, phones, status,
+and recursive sponsor reference.\\
+\texttt{emprunt\_type} & Member reference, copy reference, loan dates, and
+return state.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Part A -- schema and data model}
+
+\subsection{Documents and authors}
+
+The common document attributes are stored in \texttt{document\_type}. The
+keyword collection is a VARRAY with a maximum size of five. A VARRAY is
+appropriate because the requirement imposes a small, fixed upper bound and
+the order of entries is not important to the business rules. The authors are
+stored in a nested table because a document can have an arbitrary number of
+authors and the association itself has an attribute.
+
+\begin{lstlisting}[caption={Core document and author types}]
+CREATE TYPE auteur_elt_nt_type AS OBJECT (
+  ref_auteur REF auteur_type,
+  role CHAR(1)
+);
+/
+CREATE TYPE auteur_elt_nt_tab_type
+  AS TABLE OF auteur_elt_nt_type;
+/
+CREATE TYPE document_type AS OBJECT (
+  cote VARCHAR2(20), titre VARCHAR2(200),
+  annee_edition NUMBER(4), editeur VARCHAR2(100),
+  langue VARCHAR2(30), nb_pages NUMBER,
+  date_acquisition DATE, prix_acquisition NUMBER(10,2),
+  mots_cles mots_cles_elt_vry_type,
+  auteurs auteur_elt_nt_tab_type
+) NOT FINAL NOT INSTANTIABLE;
+\end{lstlisting}
+
+Each nested-table row contains a \texttt{REF auteur\_type} and a role. Thus,
+the many-to-many association is represented directly inside the document
+object while author identity remains in \texttt{auteur\_table}. The role is
+interpreted as follows:
+\texttt{P} is principal author, \texttt{C} is co-author, \texttt{D} is thesis
+director, and \texttt{T} is translator. The production version should add a
+check constraint or a validation trigger restricting the value to these four
+codes.
+
+\subsection{Copies, members, and loans}
+
+An \texttt{exemplaire\_type} stores the barcode, shelf, physical condition,
+availability, and a \texttt{REF document\_type}. The reference is mandatory,
+because a physical copy without a catalogue document would be meaningless.
+The condition is restricted to \texttt{BON}, \texttt{MOYEN}, \texttt{MAUVAIS},
+or \texttt{PERDU}; availability is restricted to \texttt{O} or \texttt{N}.
+
+An address is an object value of \texttt{adresse\_type}. Telephone numbers
+are a VARRAY of at most three strings. The implementation intentionally
+allows null elements: a member may have a fixed-line number but no first or
+second mobile number. Code that accesses a VARRAY position therefore checks
+\texttt{COUNT} and \texttt{EXISTS} before reading it.
+
+The common member type contains the recursive attribute
+\texttt{ref\_parrain REF adherent\_type}. It is nullable for ordinary members
+and for members without a sponsor. For an \texttt{Externe}, the application
+logic requires a sponsor. Keeping the attribute in the common type permits
+navigation from an external member to its sponsor and, when present, to the
+sponsor's sponsor.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.96\textwidth]{bibliothèque-class-diagram.pdf}%
+\caption{Diagramme de classes UML du modèle de la médiathèque.}
+\end{figure}
+
+\subsection{Regeneration and initial data}
+
+The first block of the script drops tables before types, because Oracle
+objects cannot be dropped while dependent tables still exist. The drop block
+is deliberately tolerant of missing objects, making the script re-runnable.
+After the types and tables are recreated, authors are inserted before
+documents, documents before copies, and members before loans. This order
+ensures that every \texttt{REF} used by a constructor points to an existing
+object.
+
+The seed data contains three authors, one book, one journal, one thesis,
+three copies, and three member categories. Part B adds member 99, which is
+used to demonstrate the default \texttt{SYSDATE} loan date and the
+\texttt{drop\_adherent} procedure.
+
+\section{Part B -- manipulations and catalogued routines}
+
+The required manipulations are implemented in SQL and PL/SQL. The insert for
+member 99 uses a one-element telephone VARRAY:
+
+\begin{lstlisting}[caption={Insertion of a member with one phone}]
+INSERT INTO adherent_table VALUES
+  (etudiant_type(99, 'MEHIDI', 'Yacine', DATE '2001-01-01',
+   adresse_type(4, 'Rue 99', 'Alger', '16000'),
+   tel_vry_type('0550000000'), 'mehidi@example.edu',
+   SYSDATE, SYSDATE+365, 'ACTIF', NULL,
+   'M099', 'L3', 'BDDA'));
+\end{lstlisting}
+
+The loan insertion deliberately omits \texttt{date\_emprunt}, allowing the
+column default to set it to \texttt{SYSDATE}. This is clearer than attempting
+to call an object constructor with a missing attribute. A second author is
+inserted into the nested table using the \texttt{TABLE} operator. The sponsor
+of the external member is updated with a reference obtained by
+\texttt{SELECT REF(a)}.
+
+The routine \texttt{change\_Portable} reads the member's VARRAY, extends it
+until position two exists when necessary, assigns the requested mobile
+number, and updates the member. It handles \texttt{NO\_DATA\_FOUND} with a
+clear application error. The procedure \texttt{drop\_adherent} is
+transactional: it first clears sponsor references, then removes loans, then
+removes the member, and commits only after all steps succeed. Any exception
+causes a rollback. Two functions complete the catalogued interface:
+\texttt{nb\_exemplaires\_disponibles} counts available copies, while
+\texttt{ville\_adherent} navigates to \texttt{adresse.ville}.
+
+\section{Part C -- query catalogue}
+
+The query section demonstrates ordinary selection as well as object
+navigation and collection unnesting. The first queries list members and
+concrete document subtypes. Subtype attributes are accessed with
+\texttt{TREAT(VALUE(d) AS livre\_type)} or filtered using
+\texttt{VALUE(d) IS OF (ONLY livre\_type)}.
+
+Reference navigation makes several queries concise. For example:
+
+\begin{lstlisting}[caption={Navigation through a document reference}]
+SELECT e.code_barres, e.rayon,
+       e.ref_document.titre,
+       e.ref_document.editeur
+FROM exemplaire_table e;
+\end{lstlisting}
+
+The aggregate queries count loans per member, find the most borrowed
+documents, and calculate late penalties. The late penalty is 50 DA per day,
+using \texttt{TRUNC} to avoid charging a fractional day. Collection queries
+use \texttt{TABLE(a.tel)} for phone values, \texttt{TABLE(d.mots\_cles)} for
+keywords, and \texttt{TABLE(d.auteurs)} for author associations. A scalar
+VARRAY is exposed through the column name \texttt{COLUMN\_VALUE}.
+
+The management queries identify members by city, subscriptions expiring in
+the next thirty days, degraded or lost copies, and members whose current
+loans approach their quota. The expired-external-member deletion is intended
+to be executed as a transaction: loans and sponsor references must be
+removed or nullified before deleting the member object.
+
+\section{Part D -- PL/SQL methods and triggers}
+
+\subsection{Methods}
+
+The document method \texttt{nbAuteurs} returns the size of the author nested
+table. The member method \texttt{nbEmpruntsEnCours} counts current loans by
+navigating from the loan's member reference to \texttt{num\_carte}. In a
+complete extension, the abstract member type can declare polymorphic methods
+\texttt{quotaMax} and \texttt{dureePret}, overridden with values
+3/15 for students, 10/30 for teachers, and 2/7 for external members.
+
+The assignment also specifies methods for copying and returning loans,
+penalty calculation, history display, telephone removal, and document
+retirement. Their intended transaction semantics are:
+\begin{enumerate}[nosep]
+  \item verify the member and copy;
+  \item reject suspended, expired, or quota-exceeding borrowers;
+  \item insert the loan with a due date based on the subtype duration;
+  \item mark the copy unavailable;
+  \item on return, calculate the penalty and restore availability unless the
+        copy is lost;
+  \item when three returned loans are late, change the member status to
+        \texttt{SUSPENDU}.
+\end{enumerate}
+
+\subsection{Triggers and mutating-table considerations}
+
+The control trigger checks the member status, subscription expiration, and
+copy availability before a loan is inserted. Availability is updated after
+the insert, and returned copies are made available unless the return state is
+\texttt{PERDU}. A separate statement-level quota check avoids querying
+\texttt{emprunt\_table} from a row-level trigger while that table is mutating.
+The suspension trigger is also statement-level for the same reason: it counts
+late returns only after the update statement has completed.
+
+Notification triggers create a return notification when a due date is within
+three days or already overdue. An analogous trigger creates an
+subscription notification within eight days of expiry or after expiration.
+This is necessarily complemented by a scheduled procedure in a production
+system: Oracle DML triggers do not execute merely because time passes. The
+procedure would scan active loans and members once per day and insert
+notifications while avoiding duplicates.
+
+\begin{table}[H]
+\centering
+\caption{Business-rule triggers}
+\begin{tabular}{p{0.29\textwidth}p{0.59\textwidth}}
+\toprule
+\textbf{Trigger} & \textbf{Role}\\
+\midrule
+\texttt{trg\_controle\_emprunt} & Reject suspended/expired members and
+unavailable copies.\\
+\texttt{trg\_controle\_quota} & Enforce category quota after the statement.\\
+\texttt{trg\_maj\_emprunt} & Synchronise copy availability and condition.\\
+\texttt{trg\_suspension} & Suspend members after three late returns.\\
+\texttt{trg\_notif\_retour} & Notify for near and overdue returns.\\
+\texttt{trg\_notif\_abonnement} & Notify for near and expired subscriptions.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Part E -- recursive types, statistics, and object view}
+
+\subsection{Recursive sponsor reference}
+
+The sponsor relation is recursive because its target has the same
+\texttt{adherent\_type} as the source. It supports the query
+\texttt{DEREF(a.ref\_parrain).nom} for the direct sponsor and a second
+\texttt{DEREF} for the sponsor's sponsor. The reference remains nullable so
+that a sponsor can be removed safely by first setting all dependent
+\texttt{ref\_parrain} values to null.
+
+\subsection{Multi-level collections}
+
+The statistics model contains three levels:
+\begin{enumerate}[nosep]
+  \item \texttt{statistiques} stores one row per year;
+  \item \texttt{mois\_vry\_type} stores up to twelve month objects;
+  \item each month stores a nested table of category/domain counts.
+\end{enumerate}
+
+For example, one month may contain an \texttt{ETUDIANT/BDDA} row and an
+\texttt{EXTERNE/ORACLE} row. The design is intentionally separate from the
+live loan table: it is a reporting structure that can be populated by a
+monthly batch process. A query can unnest both levels using
+\texttt{TABLE(s.mois\_vry)} followed by
+\texttt{TABLE(m.categories\_nt)} and then group by member category.
+
+\subsection{Object view of shelves}
+
+\texttt{rayon\_type} contains a shelf identifier and a nested table of
+\texttt{REF exemplaire\_type}. The object view \texttt{rayon\_vor} builds one
+object per distinct shelf and collects all copy references belonging to that
+shelf. The first demonstration query unnests the references and dereferences
+each copy. The second joins the object view to the ordinary relational table
+\texttt{rayon\_info}, showing that an object view can participate in a
+traditional relational join.
+
+\section{Validation plan and expected results}
+
+The SQL script should be run from a clean schema in SQL*Plus. The first
+validation is a complete rerun: execute the file twice and verify that the
+second execution does not fail because of leftover objects. The following
+tests cover the assignment's important rules:
+
+\begin{longtable}{p{0.28\textwidth}p{0.58\textwidth}}
+\caption{Demonstration tests}\\
+\toprule
+\textbf{Test} & \textbf{Expected result}\\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Test} & \textbf{Expected result}\\
+\midrule
+\endhead
+Schema regeneration & Tables and types are recreated; seed data is present.\\
+Invalid price or state & The corresponding check constraint rejects the row.\\
+Null document/member reference & The loan or copy insert is rejected.\\
+Member 99 loan & \texttt{date\_emprunt} is automatically \texttt{SYSDATE}.\\
+Unavailable copy & \texttt{trg\_controle\_emprunt} raises an application error.\\
+Quota exceeded & The statement-level quota trigger rejects the loan.\\
+Expired member & Borrowing is rejected.\\
+Return of a good copy & The copy becomes available again.\\
+Lost return & The copy remains unavailable and the lost penalty is applied.\\
+Three late returns & Member status becomes \texttt{SUSPENDU}.\\
+Collection query & Authors, keywords, and phones are returned through
+\texttt{TABLE}.\\
+Recursive query & External member and sponsor names are displayed.\\
+Object view query & Shelf references are unnested and dereferenced.\\
+\bottomrule
+\end{longtable}
+
+The validation evidence consists of the clean execution, rejected
+operations, representative Part C queries, trigger messages, notification
+rows, and the two Part E queries. These results should be captured during
+execution in the target Oracle environment and inserted into the final
+document where appropriate.
+
+\section{Conclusion}
+
+The solution satisfies the central object-relational goals of the
+assignment. It models inheritance through non-instantiable supertypes,
+preserves object identity with \texttt{REF}, represents bounded and
+unbounded collections with VARRAYs and nested tables, and exposes behaviour
+through PL/SQL methods and triggers. The recursive sponsor reference and the
+multi-level statistics collection extend the design beyond a simple
+relational catalogue. Finally, the object view demonstrates that the
+object-relational model can be queried alongside ordinary relational
+tables.
+
+The complete script is executed on the target Oracle version before
+submission. Any version-specific syntax adjustment, especially for unique
+constraints on inherited attributes or nested collection storage, is
+recorded alongside the corresponding validation result.
+
+\end{document}
